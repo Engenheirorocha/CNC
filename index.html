@@ -3,128 +3,221 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SmartNest CNC</title>
+<title>SmartNest CNC V2</title>
+<script src="https://unpkg.com/dxf-parser/dist/dxf-parser.js"></script>
 <style>
 body{font-family:Arial;margin:0;display:flex;height:100vh}
-#left{width:320px;padding:10px;border-right:1px solid #ccc;overflow:auto}
+#left{width:350px;border-right:1px solid #ccc;padding:10px;overflow:auto}
 #right{flex:1;padding:10px}
 input,button{width:100%;padding:8px;margin:4px 0}
 canvas{border:1px solid #000;background:#fff;max-width:100%}
+.card{border:1px solid #ddd;padding:8px;margin:6px 0}
 </style>
 </head>
 <body>
 <div id="left">
-<h2>SmartNest CNC</h2>
-<label>Largura da chapa</label>
-<input id="sw" type="number" value="1300">
-<label>Altura da chapa</label>
-<input id="sh" type="number" value="900">
-<label>Espaçamento</label>
-<input id="gap" type="number" value="6">
-<button onclick="aplicar()">Aplicar</button>
+<h2>SmartNest CNC V2</h2>
 
-<h3>Nova Peça</h3>
-<input id="nome" placeholder="Nome">
-<input id="w" type="number" placeholder="Largura mm">
-<input id="h" type="number" placeholder="Altura mm">
-<button onclick="salvarPeca()">Salvar peça</button>
+<h3>Chapa</h3>
+<input id="sheetW" type="number" value="1300">
+<input id="sheetH" type="number" value="900">
+<input id="gap" type="number" value="6">
+<button onclick="saveConfig()">Salvar Configuração</button>
+
+<h3>Nova Peça DXF</h3>
+<input id="pieceName" placeholder="Nome da peça">
+<input id="pieceRecipe" placeholder="Receita">
+<input id="pieceDXF" type="file" accept=".dxf">
+<button onclick="registerDXF()">Cadastrar DXF</button>
 
 <h3>Biblioteca</h3>
-<div id="lista"></div>
-
-<button onclick="novaChapa()">Nova Chapa</button>
+<div id="library"></div>
 </div>
 
 <div id="right">
-<canvas id="cv"></canvas>
+<canvas id="canvas"></canvas>
 </div>
 
 <script>
-let state=JSON.parse(localStorage.getItem('sn_state'))||{width:1300,height:900,gap:6,pieces:[]};
-let bib=JSON.parse(localStorage.getItem('sn_bib'))||[];
+let state=JSON.parse(localStorage.getItem("sn_state"))||{
+sheetW:1300,sheetH:900,gap:6,placed:[]
+};
 
-function save(){
-localStorage.setItem('sn_state',JSON.stringify(state));
-localStorage.setItem('sn_bib',JSON.stringify(bib));
+let library=JSON.parse(localStorage.getItem("sn_library"))||[];
+
+function saveAll(){
+localStorage.setItem("sn_state",JSON.stringify(state));
+localStorage.setItem("sn_library",JSON.stringify(library));
 }
 
-function aplicar(){
-state.width=parseInt(sw.value);
-state.height=parseInt(sh.value);
+function saveConfig(){
+state.sheetW=parseInt(sheetW.value);
+state.sheetH=parseInt(sheetH.value);
 state.gap=parseInt(gap.value);
-save();draw();
+saveAll();
+draw();
 }
 
-function salvarPeca(){
-const n=nome.value.trim();
-const pw=parseFloat(w.value);
-const ph=parseFloat(h.value);
-if(!n||!pw||!ph)return alert('Preencha tudo');
-bib.push({id:Date.now(),nome:n,w:pw,h:ph});
-save();
-renderBib();
-}
-
-function renderBib(){
-lista.innerHTML='';
-bib.forEach(p=>{
-const d=document.createElement('div');
-d.innerHTML=`<b>${p.nome}</b><br>${p.w}x${p.h}<br>`;
-const b=document.createElement('button');
-b.textContent='Adicionar';
-b.onclick=()=>addPiece(p);
+function renderLibrary(){
+const el=document.getElementById("library");
+el.innerHTML="";
+library.forEach(item=>{
+const d=document.createElement("div");
+d.className="card";
+d.innerHTML=`<b>${item.name}</b><br>
+${Math.round(item.width)} x ${Math.round(item.height)}<br>
+${item.recipe||""}`;
+const b=document.createElement("button");
+b.textContent="Adicionar na chapa";
+b.onclick=()=>placePiece(item);
 d.appendChild(b);
-lista.appendChild(d);
+el.appendChild(d);
 });
 }
 
-function inter(a,b){
+async function registerDXF(){
+const name=document.getElementById("pieceName").value.trim();
+const recipe=document.getElementById("pieceRecipe").value.trim();
+const file=document.getElementById("pieceDXF").files[0];
+
+if(!name||!file){
+alert("Informe nome e DXF");
+return;
+}
+
+const text=await file.text();
+
+try{
+const parser=new DxfParser();
+const dxf=parser.parseSync(text);
+
+let pts=[];
+
+(dxf.entities||[]).forEach(e=>{
+if(e.vertices){
+e.vertices.forEach(v=>pts.push({x:v.x,y:v.y}));
+}
+});
+
+if(!pts.length){
+alert("Nenhuma POLYLINE encontrada.");
+return;
+}
+
+let minX=Math.min(...pts.map(p=>p.x));
+let minY=Math.min(...pts.map(p=>p.y));
+let maxX=Math.max(...pts.map(p=>p.x));
+let maxY=Math.max(...pts.map(p=>p.y));
+
+library.push({
+id:Date.now(),
+name,
+recipe,
+width:maxX-minX,
+height:maxY-minY,
+vertices:pts.map(p=>({
+x:p.x-minX,
+y:p.y-minY
+}))
+});
+
+saveAll();
+renderLibrary();
+
+alert("DXF cadastrado!");
+}
+catch(err){
+console.error(err);
+alert("Erro lendo DXF");
+}
+}
+
+function intersects(a,b){
 return !(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);
 }
 
-function spot(w,h){
-for(let y=0;y<=state.height-h;y+=2){
-for(let x=0;x<=state.width-w;x+=2){
+function findSpot(w,h){
+for(let y=0;y<=state.sheetH-h;y+=2){
+for(let x=0;x<=state.sheetW-w;x+=2){
 let ok=true;
-for(const p of state.pieces){
-let e={x:p.x-state.gap,y:p.y-state.gap,w:p.w+state.gap*2,h:p.h+state.gap*2};
-if(inter({x,y,w,h},e)){ok=false;break;}
+
+for(const p of state.placed){
+let e={
+x:p.x-state.gap,
+y:p.y-state.gap,
+w:p.width+state.gap*2,
+h:p.height+state.gap*2
+};
+
+if(intersects({x,y,w,h},e)){
+ok=false;
+break;
 }
+}
+
 if(ok)return{x,y};
 }
 }
 return null;
 }
 
-function addPiece(p){
-const pos=spot(p.w,p.h);
-if(!pos)return alert('Sem espaço');
-state.pieces.push({...p,x:pos.x,y:pos.y});
-save();draw();
+function placePiece(item){
+const pos=findSpot(item.width,item.height);
+
+if(!pos){
+alert("Sem espaço na chapa");
+return;
 }
 
-function novaChapa(){
-if(confirm('Limpar chapa?')){
-state.pieces=[];save();draw();
-}
+state.placed.push({
+...item,
+x:pos.x,
+y:pos.y
+});
+
+saveAll();
+draw();
 }
 
 function draw(){
-const c=cv,ctx=c.getContext('2d');
-c.width=state.width;c.height=state.height;
+const c=document.getElementById("canvas");
+const ctx=c.getContext("2d");
+
+c.width=state.sheetW;
+c.height=state.sheetH;
+
 ctx.clearRect(0,0,c.width,c.height);
-ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
-state.pieces.forEach(p=>{
-ctx.fillStyle='#8ec5ff';
-ctx.fillRect(p.x,p.y,p.w,p.h);
-ctx.strokeRect(p.x,p.y,p.w,p.h);
-ctx.fillStyle='#000';
-ctx.fillText(p.nome,p.x+5,p.y+15);
+
+ctx.fillStyle="#fff";
+ctx.fillRect(0,0,c.width,c.height);
+
+ctx.strokeStyle="#000";
+
+state.placed.forEach(piece=>{
+
+ctx.beginPath();
+
+piece.vertices.forEach((p,i)=>{
+const px=piece.x+p.x;
+const py=piece.y+p.y;
+
+if(i===0) ctx.moveTo(px,py);
+else ctx.lineTo(px,py);
+});
+
+ctx.closePath();
+ctx.stroke();
+
+ctx.fillText(piece.name,piece.x+5,piece.y+15);
 });
 }
 
-sw.value=state.width;sh.value=state.height;gap.value=state.gap;
-renderBib();draw();
+sheetW.value=state.sheetW;
+sheetH.value=state.sheetH;
+gap.value=state.gap;
+
+renderLibrary();
+draw();
 </script>
 </body>
 </html>
