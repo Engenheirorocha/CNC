@@ -2,380 +2,129 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SmartNest CNC V1</title>
-
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartNest CNC</title>
 <style>
-*{
-    margin:0;
-    padding:0;
-    box-sizing:border-box;
-}
-
-body{
-    font-family:Arial, sans-serif;
-    background:#f5f5f5;
-}
-
-.container{
-    display:flex;
-    height:100vh;
-}
-
-.sidebar{
-    width:320px;
-    background:#fff;
-    border-right:1px solid #ccc;
-    padding:15px;
-    overflow:auto;
-}
-
-.main{
-    flex:1;
-    padding:15px;
-}
-
-h2,h3{
-    margin-bottom:10px;
-}
-
-input,button,select{
-    width:100%;
-    padding:10px;
-    margin-bottom:10px;
-}
-
-button{
-    cursor:pointer;
-}
-
-canvas{
-    background:white;
-    border:2px solid #000;
-    max-width:100%;
-}
-
-.card{
-    border:1px solid #ddd;
-    padding:10px;
-    margin-bottom:10px;
-}
+body{font-family:Arial;margin:0;display:flex;height:100vh}
+#left{width:320px;padding:10px;border-right:1px solid #ccc;overflow:auto}
+#right{flex:1;padding:10px}
+input,button{width:100%;padding:8px;margin:4px 0}
+canvas{border:1px solid #000;background:#fff;max-width:100%}
 </style>
 </head>
-
 <body>
-
-<div class="container">
-
-<div class="sidebar">
-
+<div id="left">
 <h2>SmartNest CNC</h2>
+<label>Largura da chapa</label>
+<input id="sw" type="number" value="1300">
+<label>Altura da chapa</label>
+<input id="sh" type="number" value="900">
+<label>Espaçamento</label>
+<input id="gap" type="number" value="6">
+<button onclick="aplicar()">Aplicar</button>
 
-<div class="card">
-<h3>Chapa</h3>
+<h3>Nova Peça</h3>
+<input id="nome" placeholder="Nome">
+<input id="w" type="number" placeholder="Largura mm">
+<input id="h" type="number" placeholder="Altura mm">
+<button onclick="salvarPeca()">Salvar peça</button>
 
-<label>Largura (mm)</label>
-<input type="number" id="sheetWidth" value="1300">
+<h3>Biblioteca</h3>
+<div id="lista"></div>
 
-<label>Altura (mm)</label>
-<input type="number" id="sheetHeight" value="900">
-
-<label>Espaçamento (mm)</label>
-<input type="number" id="spacing" value="6">
-
-<button onclick="saveSheetConfig()">Aplicar</button>
+<button onclick="novaChapa()">Nova Chapa</button>
 </div>
 
-<div class="card">
-<h3>Adicionar Peça</h3>
-
-<select id="pieceType">
-<option value="PD30">Diamante 30 (300x300)</option>
-<option value="RD30">Redonda 30 (300x300)</option>
-<option value="GAN">Gancho (100x80)</option>
-</select>
-
-<label>Quantidade</label>
-<input type="number" id="qty" value="1" min="1">
-
-<button onclick="addPieces()">Adicionar</button>
-</div>
-
-<div class="card">
-<h3>Controle</h3>
-
-<button onclick="newSheet()">Nova Chapa</button>
-
-<button onclick="undoLast()">Desfazer Última</button>
-</div>
-
-<div class="card">
-<h3>Informações</h3>
-<div id="info"></div>
-</div>
-
-</div>
-
-<div class="main">
-<canvas id="canvas"></canvas>
-</div>
-
+<div id="right">
+<canvas id="cv"></canvas>
 </div>
 
 <script>
+let state=JSON.parse(localStorage.getItem('sn_state'))||{width:1300,height:900,gap:6,pieces:[]};
+let bib=JSON.parse(localStorage.getItem('sn_bib'))||[];
 
-const piecesLibrary = {
-    PD30:{
-        code:"PD30",
-        name:"Diamante 30",
-        width:300,
-        height:300,
-        color:"#66a3ff"
-    },
-
-    RD30:{
-        code:"RD30",
-        name:"Redonda 30",
-        width:300,
-        height:300,
-        color:"#8ef58e"
-    },
-
-    GAN:{
-        code:"GAN",
-        name:"Gancho",
-        width:100,
-        height:80,
-        color:"#ffb366"
-    }
-};
-
-let state = JSON.parse(localStorage.getItem("smartnest")) || {
-    width:1300,
-    height:900,
-    spacing:6,
-    pieces:[]
-};
-
-function saveState(){
-    localStorage.setItem(
-        "smartnest",
-        JSON.stringify(state)
-    );
+function save(){
+localStorage.setItem('sn_state',JSON.stringify(state));
+localStorage.setItem('sn_bib',JSON.stringify(bib));
 }
 
-function saveSheetConfig(){
-
-    state.width =
-    parseInt(document.getElementById("sheetWidth").value);
-
-    state.height =
-    parseInt(document.getElementById("sheetHeight").value);
-
-    state.spacing =
-    parseInt(document.getElementById("spacing").value);
-
-    saveState();
-    draw();
+function aplicar(){
+state.width=parseInt(sw.value);
+state.height=parseInt(sh.value);
+state.gap=parseInt(gap.value);
+save();draw();
 }
 
-function loadConfig(){
-
-    document.getElementById("sheetWidth").value =
-    state.width;
-
-    document.getElementById("sheetHeight").value =
-    state.height;
-
-    document.getElementById("spacing").value =
-    state.spacing;
+function salvarPeca(){
+const n=nome.value.trim();
+const pw=parseFloat(w.value);
+const ph=parseFloat(h.value);
+if(!n||!pw||!ph)return alert('Preencha tudo');
+bib.push({id:Date.now(),nome:n,w:pw,h:ph});
+save();
+renderBib();
 }
 
-function intersects(a,b){
-
-    return !(
-        a.x + a.w <= b.x ||
-        b.x + b.w <= a.x ||
-        a.y + a.h <= b.y ||
-        b.y + b.h <= a.y
-    );
+function renderBib(){
+lista.innerHTML='';
+bib.forEach(p=>{
+const d=document.createElement('div');
+d.innerHTML=`<b>${p.nome}</b><br>${p.w}x${p.h}<br>`;
+const b=document.createElement('button');
+b.textContent='Adicionar';
+b.onclick=()=>addPiece(p);
+d.appendChild(b);
+lista.appendChild(d);
+});
 }
 
-function findFreePosition(w,h){
-
-    const gap = state.spacing;
-
-    for(let y=0; y<state.height-h; y+=2){
-
-        for(let x=0; x<state.width-w; x+=2){
-
-            let candidate={
-                x:x,
-                y:y,
-                w:w,
-                h:h
-            };
-
-            let collision=false;
-
-            for(let p of state.pieces){
-
-                let expanded={
-                    x:p.x-gap,
-                    y:p.y-gap,
-                    w:p.w+(gap*2),
-                    h:p.h+(gap*2)
-                };
-
-                if(intersects(candidate,expanded)){
-                    collision=true;
-                    break;
-                }
-            }
-
-            if(!collision){
-                return {x,y};
-            }
-        }
-    }
-
-    return null;
+function inter(a,b){
+return !(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);
 }
 
-function addPieces(){
-
-    const type =
-    document.getElementById("pieceType").value;
-
-    const qty =
-    parseInt(document.getElementById("qty").value);
-
-    const piece =
-    piecesLibrary[type];
-
-    for(let i=0;i<qty;i++){
-
-        const pos =
-        findFreePosition(
-            piece.width,
-            piece.height
-        );
-
-        if(!pos){
-            alert("Sem espaço na chapa.");
-            break;
-        }
-
-        state.pieces.push({
-            code:piece.code,
-            name:piece.name,
-            x:pos.x,
-            y:pos.y,
-            w:piece.width,
-            h:piece.height,
-            color:piece.color
-        });
-    }
-
-    saveState();
-    draw();
+function spot(w,h){
+for(let y=0;y<=state.height-h;y+=2){
+for(let x=0;x<=state.width-w;x+=2){
+let ok=true;
+for(const p of state.pieces){
+let e={x:p.x-state.gap,y:p.y-state.gap,w:p.w+state.gap*2,h:p.h+state.gap*2};
+if(inter({x,y,w,h},e)){ok=false;break;}
+}
+if(ok)return{x,y};
+}
+}
+return null;
 }
 
-function undoLast(){
-
-    if(state.pieces.length>0){
-
-        state.pieces.pop();
-
-        saveState();
-        draw();
-    }
+function addPiece(p){
+const pos=spot(p.w,p.h);
+if(!pos)return alert('Sem espaço');
+state.pieces.push({...p,x:pos.x,y:pos.y});
+save();draw();
 }
 
-function newSheet(){
-
-    if(confirm("Apagar a chapa atual?")){
-
-        state.pieces=[];
-
-        saveState();
-        draw();
-    }
+function novaChapa(){
+if(confirm('Limpar chapa?')){
+state.pieces=[];save();draw();
+}
 }
 
 function draw(){
-
-    const canvas =
-    document.getElementById("canvas");
-
-    const ctx =
-    canvas.getContext("2d");
-
-    canvas.width =
-    state.width;
-
-    canvas.height =
-    state.height;
-
-    ctx.clearRect(
-        0,
-        0,
-        canvas.width,
-        canvas.height
-    );
-
-    ctx.fillStyle="white";
-
-    ctx.fillRect(
-        0,
-        0,
-        canvas.width,
-        canvas.height
-    );
-
-    for(let p of state.pieces){
-
-        ctx.fillStyle=p.color;
-
-        ctx.fillRect(
-            p.x,
-            p.y,
-            p.w,
-            p.h
-        );
-
-        ctx.strokeStyle="black";
-
-        ctx.strokeRect(
-            p.x,
-            p.y,
-            p.w,
-            p.h
-        );
-
-        ctx.fillStyle="black";
-
-        ctx.font="14px Arial";
-
-        ctx.fillText(
-            p.code,
-            p.x+10,
-            p.y+20
-        );
-    }
-
-    document.getElementById("info").innerHTML=
-    `
-    Chapa: ${state.width} x ${state.height}<br>
-    Espaçamento: ${state.spacing} mm<br>
-    Peças: ${state.pieces.length}
-    `;
+const c=cv,ctx=c.getContext('2d');
+c.width=state.width;c.height=state.height;
+ctx.clearRect(0,0,c.width,c.height);
+ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+state.pieces.forEach(p=>{
+ctx.fillStyle='#8ec5ff';
+ctx.fillRect(p.x,p.y,p.w,p.h);
+ctx.strokeRect(p.x,p.y,p.w,p.h);
+ctx.fillStyle='#000';
+ctx.fillText(p.nome,p.x+5,p.y+15);
+});
 }
 
-loadConfig();
-draw();
-
+sw.value=state.width;sh.value=state.height;gap.value=state.gap;
+renderBib();draw();
 </script>
-
 </body>
 </html>
